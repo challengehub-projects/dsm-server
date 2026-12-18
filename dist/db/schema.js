@@ -58,6 +58,27 @@ export const comments = pgTable("comments", {
     index("comments_post_status_idx").on(t.postId, t.status),
     index("comments_parent_idx").on(t.parentId),
 ]);
+/**
+ * One like per browser per post. The unique index makes double-likes impossible
+ * even if two requests arrive at the same time.
+ */
+export const postLikes = pgTable("post_likes", {
+    id: uuid("id").defaultRandom().primaryKey(),
+    postId: uuid("post_id")
+        .notNull()
+        .references(() => posts.id, { onDelete: "cascade" }),
+    deviceId: varchar("device_id", { length: 120 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("post_likes_post_device_uidx").on(t.postId, t.deviceId)]);
+/** One counted view per browser per post, so refreshes cannot inflate views. */
+export const postViews = pgTable("post_views", {
+    id: uuid("id").defaultRandom().primaryKey(),
+    postId: uuid("post_id")
+        .notNull()
+        .references(() => posts.id, { onDelete: "cascade" }),
+    deviceId: varchar("device_id", { length: 120 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("post_views_post_device_uidx").on(t.postId, t.deviceId)]);
 export const subscribers = pgTable("subscribers", {
     id: uuid("id").defaultRandom().primaryKey(),
     email: varchar("email", { length: 255 }).notNull().unique(),

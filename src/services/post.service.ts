@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { posts, comments } from "../db/schema.js";
+import { posts, comments, postLikes, postViews } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
 import type { NewPost } from "../db/schema.js";
@@ -166,26 +166,103 @@ export async function deletePost(id: string) {
   return existing;
 }
 
-export async function incrementView(slug: string) {
-  const [updated] = await db()
-    .update(posts)
-    .set({ views: sql`${posts.views} + 1` })
-    .where(and(eq(posts.slug, slug), eq(posts.status, "published")))
-    .returning({ id: posts.id, views: posts.views });
-  if (!updated) throw new ApiError(404, "Post not found");
-  invalidatePosts();
-  return updated;
+/** Atomic per-browser view. A repeat request never increments the counter. */
+export async function incrementView(slug: string, deviceId?: string) {
+  const result = await db().transaction(async (tx) => {
+    const [post] = await tx
+      .select({ id: posts.id, status: posts.status })
+      .from(posts)
+      .where(eq(posts.slug, slug))
+      .limit(1);
+    if (!post || post.status !== "published") throw new ApiError(404, "Post not found");
+
+    let counted = false;
+    if (deviceId && deviceId.length <= 120) {
+      const inserted = await tx
+        .insert(postViews)
+        .values({ postId: post.id, deviceId })
+        .onConflictDoNothing()
+        .returning({ id: postViews.id });
+      counted = inserted.length > 0;
+    } else {
+      // No browser key: keep the old behaviour rather than dropping the view.
+      counted = true;
+    }
+
+    if (counted) {
+      await tx
+        .update(posts)
+        .set({ views: sql`${posts.views} + 1` })
+        .where(eq(posts.id, post.id));
+    }
+
+    const [updated] = await tx
+      .select({ id: posts.id, views: posts.views })
+      .from(posts)
+      .where(eq(posts.id, post.id))
+      .limit(1);
+    return { id: updated!.id, views: updated!.views, counted };
+  });
+
+  if (result.counted) invalidatePosts();
+  return { id: result.id, views: result.views };
 }
 
-export async function toggleLike(slug: string, delta: 1 | -1) {
-  const [updated] = await db()
-    .update(posts)
-    .set({ likes: sql`GREATEST(${posts.likes} + ${delta}, 0)` })
-    .where(and(eq(posts.slug, slug), eq(posts.status, "published")))
-    .returning({ id: posts.id, likes: posts.likes });
-  if (!updated) throw new ApiError(404, "Post not found");
-  invalidatePosts();
-  return updated;
+/** Atomic like/unlike. The unique (post, browser) row prevents double likes. */
+export async function toggleLike(slug: string, action: "like" | "unlike", deviceId?: string) {
+  if (action === "like" && (!deviceId || deviceId.length > 120)) {
+    throw new ApiError(400, "A browser key is required to like a post");
+  }
+
+  const result = await db().transaction(async (tx) => {
+    const [post] = await tx
+      .select({ id: posts.id, status: posts.status })
+      .from(posts)
+      .where(eq(posts.slug, slug))
+      .limit(1);
+    if (!post || post.status !== "published") throw new ApiError(404, "Post not found");
+
+    let liked = false;
+    let changed = false;
+
+    if (action === "like") {
+      const inserted = await tx
+        .insert(postLikes)
+        .values({ postId: post.id, deviceId: deviceId! })
+        .onConflictDoNothing()
+        .returning({ id: postLikes.id });
+      liked = inserted.length > 0;
+      changed = liked;
+      if (liked) {
+        await tx
+          .update(posts)
+          .set({ likes: sql`${posts.likes} + 1` })
+          .where(eq(posts.id, post.id));
+      }
+    } else if (deviceId && deviceId.length <= 120) {
+      const deleted = await tx
+        .delete(postLikes)
+        .where(and(eq(postLikes.postId, post.id), eq(postLikes.deviceId, deviceId)))
+        .returning({ id: postLikes.id });
+      changed = deleted.length > 0;
+      if (changed) {
+        await tx
+          .update(posts)
+          .set({ likes: sql`GREATEST(${posts.likes} - 1, 0)` })
+          .where(eq(posts.id, post.id));
+      }
+    }
+
+    const [updated] = await tx
+      .select({ id: posts.id, likes: posts.likes })
+      .from(posts)
+      .where(eq(posts.id, post.id))
+      .limit(1);
+    return { id: updated!.id, likes: updated!.likes, liked, changed };
+  });
+
+  if (result.changed) invalidatePosts();
+  return { id: result.id, likes: result.likes, liked: result.liked };
 }
 
 export async function getRelatedPosts(slug: string, limit = 3) {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
@@ -10,18 +10,24 @@ type CommentRow = {
   parentId: string | null;
   authorName: string;
   body: string;
+  deviceId: string | null;
   createdAt: Date;
   status: "pending" | "approved" | "rejected";
 };
 
-export type CommentNode = Omit<CommentRow, "postId"> & { replies: CommentNode[] };
+type InternalCommentNode = Omit<CommentRow, "postId"> & { replies: InternalCommentNode[] };
 
-function buildTree(rows: CommentRow[]): CommentNode[] {
-  const byId = new Map<string, CommentNode>();
+export type CommentNode = Omit<CommentRow, "postId" | "deviceId"> & {
+  replies: CommentNode[];
+  mine: boolean;
+};
+
+function buildTree(rows: CommentRow[]): InternalCommentNode[] {
+  const byId = new Map<string, InternalCommentNode>();
   for (const row of rows) {
     byId.set(row.id, { ...row, replies: [] });
   }
-  const roots: CommentNode[] = [];
+  const roots: InternalCommentNode[] = [];
   for (const row of rows) {
     const node = byId.get(row.id)!;
     if (row.parentId && byId.has(row.parentId)) {
@@ -31,6 +37,14 @@ function buildTree(rows: CommentRow[]): CommentNode[] {
     }
   }
   return roots;
+}
+
+function publicTree(nodes: InternalCommentNode[], viewerDeviceId?: string): CommentNode[] {
+  return nodes.map(({ deviceId, replies, ...rest }) => ({
+    ...rest,
+    mine: !!viewerDeviceId && deviceId === viewerDeviceId,
+    replies: publicTree(replies, viewerDeviceId),
+  }));
 }
 
 async function getPublishedPostBySlug(postSlug: string) {
@@ -43,23 +57,32 @@ async function getPublishedPostBySlug(postSlug: string) {
   return post;
 }
 
-export async function listApprovedComments(postSlug: string) {
-  return cached(`comments:approved:${postSlug}`, cacheTtl.fullPost, async () => {
+export async function listApprovedComments(
+  postSlug: string,
+  viewerDeviceId?: string,
+  includeMine = false,
+) {
+  const all = await cached(`comments:all:${postSlug}`, cacheTtl.fullPost, async () => {
     const post = await getPublishedPostBySlug(postSlug);
-    const items = await db()
+    return db()
       .select({
         id: comments.id,
         parentId: comments.parentId,
         authorName: comments.authorName,
         body: comments.body,
+        deviceId: comments.deviceId,
         createdAt: comments.createdAt,
         status: comments.status,
       })
       .from(comments)
-      .where(and(eq(comments.postId, post.id), eq(comments.status, "approved")))
+      .where(eq(comments.postId, post.id))
       .orderBy(asc(comments.createdAt));
-    return buildTree(items as CommentRow[]);
   });
+
+  const visible = (all as CommentRow[]).filter(
+    (row) => row.status === "approved" || (includeMine && !!viewerDeviceId && row.deviceId === viewerDeviceId),
+  );
+  return publicTree(buildTree(visible), viewerDeviceId);
 }
 
 export async function createComment(input: {
@@ -69,41 +92,49 @@ export async function createComment(input: {
   deviceId?: string;
   parentId?: string;
 }) {
-  const post = await getPublishedPostBySlug(input.postSlug);
-  if (post.commentMode !== "open") {
-    throw new ApiError(403, "Comments are not open for this post");
-  }
-
   const body = input.body.trim();
   if (body.length < 2) throw new ApiError(400, "Comment is too short");
   if (body.length > 2000) throw new ApiError(400, "Comment is too long");
 
-  let parentId: string | null = null;
-  if (input.parentId) {
-    const [parent] = await db()
-      .select({ id: comments.id, postId: comments.postId, status: comments.status })
-      .from(comments)
-      .where(eq(comments.id, input.parentId))
-      .limit(1);
-    if (!parent || parent.postId !== post.id) throw new ApiError(400, "Parent comment not found");
-    if (parent.status !== "approved") throw new ApiError(400, "You can only reply to an approved comment");
-    parentId = parent.id;
-  }
-
   const authorName = (input.authorName || "").trim().slice(0, 80) || "Reader";
 
-  const [created] = await db()
-    .insert(comments)
-    .values({
-      postId: post.id,
-      parentId,
-      authorName,
-      body,
-      deviceId: input.deviceId?.slice(0, 120) || null,
-      // Default pending for moderation (admin can approve).
-      status: "pending",
-    })
-    .returning();
+  // Validate the post/parent and insert in one transaction so a deleted or
+  // locked post cannot accept a comment halfway through the request.
+  const created = await db().transaction(async (tx) => {
+    const [post] = await tx
+      .select({ id: posts.id, status: posts.status, commentMode: posts.commentMode })
+      .from(posts)
+      .where(eq(posts.slug, input.postSlug))
+      .limit(1);
+    if (!post || post.status !== "published") throw new ApiError(404, "Post not found");
+    if (post.commentMode !== "open") throw new ApiError(403, "Comments are not open for this post");
+
+    let parentId: string | null = null;
+    if (input.parentId) {
+      const [parent] = await tx
+        .select({ id: comments.id, postId: comments.postId, status: comments.status })
+        .from(comments)
+        .where(eq(comments.id, input.parentId))
+        .limit(1);
+      if (!parent || parent.postId !== post.id) throw new ApiError(400, "Parent comment not found");
+      if (parent.status !== "approved") throw new ApiError(400, "You can only reply to an approved comment");
+      parentId = parent.id;
+    }
+
+    const [row] = await tx
+      .insert(comments)
+      .values({
+        postId: post.id,
+        parentId,
+        authorName,
+        body,
+        deviceId: input.deviceId?.slice(0, 120) || null,
+        // Default pending for moderation (admin can approve).
+        status: "pending",
+      })
+      .returning();
+    return row;
+  });
 
   invalidateComments(input.postSlug);
   return created;
@@ -142,4 +173,93 @@ export async function deleteComment(id: string) {
   if (!deleted) throw new ApiError(404, "Comment not found");
   invalidateComments();
   return deleted;
+}
+
+export async function updateOwnComment(
+  id: string,
+  deviceId: string,
+  input: { body: string; authorName?: string },
+) {
+  if (!deviceId || deviceId.length > 120) {
+    throw new ApiError(403, "This browser cannot edit comments");
+  }
+  const body = input.body.trim();
+  if (body.length < 2) throw new ApiError(400, "Comment is too short");
+  if (body.length > 2000) throw new ApiError(400, "Comment is too long");
+  const nextAuthorName = input.authorName?.trim().slice(0, 80);
+
+  const result = await db().transaction(async (tx) => {
+    const [owned] = await tx
+      .select({ id: comments.id, deviceId: comments.deviceId, postId: comments.postId })
+      .from(comments)
+      .where(eq(comments.id, id))
+      .limit(1);
+    if (!owned) throw new ApiError(404, "Comment not found");
+    if (owned.deviceId !== deviceId) {
+      throw new ApiError(403, "You can only change your own comment");
+    }
+
+    const [updated] = await tx
+      .update(comments)
+      .set({
+        body,
+        ...(nextAuthorName ? { authorName: nextAuthorName } : {}),
+        // An edited comment goes back through moderation before everyone sees it.
+        status: "pending",
+      })
+      .where(eq(comments.id, id))
+      .returning({
+        id: comments.id,
+        parentId: comments.parentId,
+        authorName: comments.authorName,
+        body: comments.body,
+        createdAt: comments.createdAt,
+        status: comments.status,
+      });
+    if (!updated) throw new ApiError(404, "Comment not found");
+
+    const [post] = await tx
+      .select({ slug: posts.slug })
+      .from(posts)
+      .where(eq(posts.id, owned.postId))
+      .limit(1);
+    return { updated, slug: post?.slug };
+  });
+
+  invalidateComments(result.slug);
+  return { ...result.updated, mine: true, replies: [] };
+}
+
+export async function deleteOwnComment(id: string, deviceId: string) {
+  if (!deviceId || deviceId.length > 120) {
+    throw new ApiError(403, "This browser cannot delete comments");
+  }
+
+  const result = await db().transaction(async (tx) => {
+    const [owned] = await tx
+      .select({ id: comments.id, deviceId: comments.deviceId, postId: comments.postId })
+      .from(comments)
+      .where(eq(comments.id, id))
+      .limit(1);
+    if (!owned) throw new ApiError(404, "Comment not found");
+    if (owned.deviceId !== deviceId) {
+      throw new ApiError(403, "You can only delete your own comment");
+    }
+
+    const [deleted] = await tx
+      .delete(comments)
+      .where(eq(comments.id, id))
+      .returning({ id: comments.id });
+    if (!deleted) throw new ApiError(404, "Comment not found");
+
+    const [post] = await tx
+      .select({ slug: posts.slug })
+      .from(posts)
+      .where(eq(posts.id, owned.postId))
+      .limit(1);
+    return { deleted, slug: post?.slug };
+  });
+
+  invalidateComments(result.slug);
+  return result.deleted;
 }
