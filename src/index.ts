@@ -28,7 +28,7 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => {
   res.json({
-    name: "Sensational Media API",
+    name: "DE SENSATIONAL MEDIA API",
     ok: true,
     docs: {
       health: "GET /api/health",
