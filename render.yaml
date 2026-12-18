@@ -3,12 +3,14 @@ services:
     name: dsm-server
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "20"
       - key: CORS_ORIGIN
         value: http://localhost:3000,https://sensational-media-23om.vercel.app
       - key: UPLOAD_PROVIDER
