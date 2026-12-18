@@ -19,7 +19,7 @@ export const create = asyncHandler(async (req, res) => {
         authorName: z.string().max(80).optional(),
         body: z.string().min(2).max(2000),
         deviceId: z.string().max(120).optional(),
-        parentId: z.string().uuid().optional(),
+        parentId: z.string().uuid().nullable().optional(),
     })
         .parse(req.body);
     const created = await commentService.createComment({ postSlug: slug, ...body });

@@ -90,7 +90,7 @@ export async function createComment(input: {
   authorName?: string;
   body: string;
   deviceId?: string;
-  parentId?: string;
+  parentId?: string | null;
 }) {
   const body = input.body.trim();
   if (body.length < 2) throw new ApiError(400, "Comment is too short");
