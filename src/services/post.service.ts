@@ -2,6 +2,7 @@ import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { posts, comments } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
+import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
 import type { NewPost } from "../db/schema.js";
 
 export type PostCategory = "entertainment" | "futo-gist" | "news" | "sports" | "academics" | "finance";
@@ -17,32 +18,38 @@ export type ListPostsInput = {
 export async function listPosts(input: ListPostsInput) {
   const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
   const offset = Math.max(input.offset ?? 0, 0);
-  const where = [];
+  const key = `posts:list:${input.category ?? "all"}:${input.q ?? ""}:${input.status ?? "all"}:${limit}:${offset}`;
 
-  if (input.status) where.push(eq(posts.status, input.status));
-  if (input.category) where.push(eq(posts.category, input.category));
-  if (input.q) {
-    const q = `%${input.q.trim()}%`;
-    where.push(or(ilike(posts.title, q), ilike(posts.excerpt, q))!);
-  }
+  return cached(key, cacheTtl.list, async () => {
+    const where = [];
 
-  const condition = where.length ? and(...where) : undefined;
+    if (input.status) where.push(eq(posts.status, input.status));
+    if (input.category) where.push(eq(posts.category, input.category));
+    if (input.q) {
+      const q = `%${input.q.trim()}%`;
+      where.push(or(ilike(posts.title, q), ilike(posts.excerpt, q))!);
+    }
 
-  const items = await db()
-    .select()
-    .from(posts)
-    .where(condition)
-    .orderBy(desc(posts.pinnedHero), desc(posts.publishedAt), desc(posts.createdAt))
-    .limit(limit)
-    .offset(offset);
+    const condition = where.length ? and(...where) : undefined;
 
-  return { items, limit, offset };
+    const items = await db()
+      .select()
+      .from(posts)
+      .where(condition)
+      .orderBy(desc(posts.pinnedHero), desc(posts.publishedAt), desc(posts.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    return { items, limit, offset };
+  });
 }
 
 export async function getPostBySlug(slug: string) {
-  const [post] = await db().select().from(posts).where(eq(posts.slug, slug)).limit(1);
-  if (!post) throw new ApiError(404, "Post not found");
-  return post;
+  return cached(`post:raw:${slug}`, cacheTtl.post, async () => {
+    const [post] = await db().select().from(posts).where(eq(posts.slug, slug)).limit(1);
+    if (!post) throw new ApiError(404, "Post not found");
+    return post;
+  });
 }
 
 export async function getPostById(id: string) {
@@ -52,21 +59,25 @@ export async function getPostById(id: string) {
 }
 
 export async function listPublishedByCategory(category: PostCategory, limit = 20) {
-  return db()
-    .select()
-    .from(posts)
-    .where(and(eq(posts.status, "published"), eq(posts.category, category)))
-    .orderBy(desc(posts.publishedAt), desc(posts.createdAt))
-    .limit(Math.min(Math.max(limit, 1), 100));
+  return cached(`posts:category:${category}:${limit}`, cacheTtl.list, () =>
+    db()
+      .select()
+      .from(posts)
+      .where(and(eq(posts.status, "published"), eq(posts.category, category)))
+      .orderBy(desc(posts.publishedAt), desc(posts.createdAt))
+      .limit(Math.min(Math.max(limit, 1), 100)),
+  );
 }
 
 export async function getTrendingPosts(limit = 5) {
-  return db()
-    .select()
-    .from(posts)
-    .where(eq(posts.status, "published"))
-    .orderBy(desc(posts.views), desc(posts.publishedAt))
-    .limit(Math.min(Math.max(limit, 1), 20));
+  return cached(`posts:trending:${limit}`, cacheTtl.trending, () =>
+    db()
+      .select()
+      .from(posts)
+      .where(eq(posts.status, "published"))
+      .orderBy(desc(posts.views), desc(posts.publishedAt))
+      .limit(Math.min(Math.max(limit, 1), 20)),
+  );
 }
 
 function slugify(input: string) {
@@ -111,6 +122,7 @@ export async function createPost(input: CreatePostInput) {
     })
     .returning();
 
+  invalidatePosts();
   return created;
 }
 
@@ -143,12 +155,14 @@ export async function updatePost(id: string, input: UpdatePostInput) {
     .where(eq(posts.id, id))
     .returning();
 
+  invalidatePosts();
   return updated;
 }
 
 export async function deletePost(id: string) {
   const existing = await getPostById(id);
   await db().delete(posts).where(eq(posts.id, id));
+  invalidatePosts();
   return existing;
 }
 
@@ -159,6 +173,7 @@ export async function incrementView(slug: string) {
     .where(and(eq(posts.slug, slug), eq(posts.status, "published")))
     .returning({ id: posts.id, views: posts.views });
   if (!updated) throw new ApiError(404, "Post not found");
+  invalidatePosts();
   return updated;
 }
 
@@ -169,17 +184,20 @@ export async function toggleLike(slug: string, delta: 1 | -1) {
     .where(and(eq(posts.slug, slug), eq(posts.status, "published")))
     .returning({ id: posts.id, likes: posts.likes });
   if (!updated) throw new ApiError(404, "Post not found");
+  invalidatePosts();
   return updated;
 }
 
 export async function getRelatedPosts(slug: string, limit = 3) {
-  const post = await getPostBySlug(slug);
-  return db()
-    .select()
-    .from(posts)
-    .where(and(eq(posts.status, "published"), eq(posts.category, post.category), sql`${posts.id} <> ${post.id}`))
-    .orderBy(desc(posts.publishedAt))
-    .limit(limit);
+  return cached(`posts:related:${slug}:${limit}`, cacheTtl.list, async () => {
+    const post = await getPostBySlug(slug);
+    return db()
+      .select()
+      .from(posts)
+      .where(and(eq(posts.status, "published"), eq(posts.category, post.category), sql`${posts.id} <> ${post.id}`))
+      .orderBy(desc(posts.publishedAt))
+      .limit(limit);
+  });
 }
 
 type CommentRow = {
@@ -204,6 +222,7 @@ function buildCommentTree(rows: CommentRow[]) {
 }
 
 export async function getPostWithApprovedComments(slug: string) {
+  return cached(`post:full:${slug}`, cacheTtl.fullPost, async () => {
   const post = await getPostBySlug(slug);
   const rows = await db()
     .select({
@@ -222,4 +241,5 @@ export async function getPostWithApprovedComments(slug: string) {
   // newest root comments first
   roots.sort((a,b) => +new Date(b.createdAt) - +new Date(a.createdAt));
   return { ...post, comments: roots };
+  });
 }

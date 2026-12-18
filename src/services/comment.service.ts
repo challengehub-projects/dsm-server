@@ -2,6 +2,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
+import { cached, cacheTtl, invalidateComments } from "../lib/cache.js";
 
 type CommentRow = {
   id: string;
@@ -43,20 +44,22 @@ async function getPublishedPostBySlug(postSlug: string) {
 }
 
 export async function listApprovedComments(postSlug: string) {
-  const post = await getPublishedPostBySlug(postSlug);
-  const items = await db()
-    .select({
-      id: comments.id,
-      parentId: comments.parentId,
-      authorName: comments.authorName,
-      body: comments.body,
-      createdAt: comments.createdAt,
-      status: comments.status,
-    })
-    .from(comments)
-    .where(and(eq(comments.postId, post.id), eq(comments.status, "approved")))
-    .orderBy(asc(comments.createdAt));
-  return buildTree(items as CommentRow[]);
+  return cached(`comments:approved:${postSlug}`, cacheTtl.fullPost, async () => {
+    const post = await getPublishedPostBySlug(postSlug);
+    const items = await db()
+      .select({
+        id: comments.id,
+        parentId: comments.parentId,
+        authorName: comments.authorName,
+        body: comments.body,
+        createdAt: comments.createdAt,
+        status: comments.status,
+      })
+      .from(comments)
+      .where(and(eq(comments.postId, post.id), eq(comments.status, "approved")))
+      .orderBy(asc(comments.createdAt));
+    return buildTree(items as CommentRow[]);
+  });
 }
 
 export async function createComment(input: {
@@ -102,6 +105,7 @@ export async function createComment(input: {
     })
     .returning();
 
+  invalidateComments(input.postSlug);
   return created;
 }
 
@@ -112,6 +116,7 @@ export async function moderateComment(id: string, status: "approved" | "rejected
     .where(eq(comments.id, id))
     .returning();
   if (!updated) throw new ApiError(404, "Comment not found");
+  invalidateComments();
   return updated;
 }
 
@@ -135,5 +140,6 @@ export async function listPendingComments(limit = 50) {
 export async function deleteComment(id: string) {
   const [deleted] = await db().delete(comments).where(eq(comments.id, id)).returning({ id: comments.id });
   if (!deleted) throw new ApiError(404, "Comment not found");
+  invalidateComments();
   return deleted;
 }
