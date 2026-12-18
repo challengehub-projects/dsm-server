@@ -97,8 +97,8 @@ export async function createComment(input) {
             authorName,
             body,
             deviceId: input.deviceId?.slice(0, 120) || null,
-            // Default pending for moderation (admin can approve).
-            status: "pending",
+            // Open comments: visible to everyone immediately. Admin can still delete spam.
+            status: "approved",
         })
             .returning();
         return row;
@@ -166,8 +166,8 @@ export async function updateOwnComment(id, deviceId, input) {
             .set({
             body,
             ...(nextAuthorName ? { authorName: nextAuthorName } : {}),
-            // An edited comment goes back through moderation before everyone sees it.
-            status: "pending",
+            // Edits stay public immediately too.
+            status: "approved",
         })
             .where(eq(comments.id, id))
             .returning({
