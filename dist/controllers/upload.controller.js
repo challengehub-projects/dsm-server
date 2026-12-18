@@ -11,4 +11,9 @@ export const createPresignedUpload = asyncHandler(async (req, res) => {
     const result = await uploadService.createImageUpload(body);
     ok(res, result);
 });
+export const deleteUploadedImage = asyncHandler(async (req, res) => {
+    const body = z.object({ url: z.string().url().min(1) }).parse(req.body);
+    const result = await uploadService.deleteImage(body.url);
+    ok(res, result);
+});
 //# sourceMappingURL=upload.controller.js.map

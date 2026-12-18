@@ -1,5 +1,5 @@
 import { createPresignedUpload, makeImageKey } from "../lib/r2.js";
-import { createCloudinaryUploadSignature, cloudinaryConfigured } from "../lib/cloudinary.js";
+import { createCloudinaryUploadSignature, cloudinaryConfigured, deleteCloudinaryImage, } from "../lib/cloudinary.js";
 import { ApiError } from "../lib/http.js";
 import { env } from "../config/env.js";
 const ALLOWED = new Set([
@@ -45,5 +45,8 @@ export async function createImageUpload(input) {
     const key = makeImageKey(input.filename || "image");
     const signed = await createPresignedUpload({ key, contentType });
     return { provider: "r2", ...signed };
+}
+export async function deleteImage(url) {
+    return deleteCloudinaryImage(url);
 }
 //# sourceMappingURL=upload.service.js.map

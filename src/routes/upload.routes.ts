@@ -4,5 +4,8 @@ import { requireAuth } from "../middleware/auth.js";
 
 export const uploadRouter = Router();
 
-// Admin-only: get presigned URL for direct R2 upload
+// Admin-only: get signed Cloudinary upload details / R2 presigned URL
 uploadRouter.post("/presign", requireAuth(["admin"]), uploadController.createPresignedUpload);
+
+// Admin-only: remove an old Cloudinary image when a post/gallery changes
+uploadRouter.delete("/image", requireAuth(["admin"]), uploadController.deleteUploadedImage);
