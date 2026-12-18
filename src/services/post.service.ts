@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { posts, comments, postLikes, postViews } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
@@ -14,6 +14,21 @@ export type ListPostsInput = {
   limit?: number;
   offset?: number;
 };
+
+/** Cards need the same comment number as the post page, so every list query
+ * attaches a real approved-comment count instead of leaving comments empty. */
+async function withCommentCounts<T extends { id: string }>(items: T[]) {
+  if (!items.length) return items.map((item) => ({ ...item, commentCount: 0 }));
+
+  const rows = await db()
+    .select({ postId: comments.postId, total: count() })
+    .from(comments)
+    .where(and(inArray(comments.postId, items.map((item) => item.id)), eq(comments.status, "approved")))
+    .groupBy(comments.postId);
+
+  const byPost = new Map(rows.map((row) => [row.postId, Number(row.total)]));
+  return items.map((item) => ({ ...item, commentCount: byPost.get(item.id) ?? 0 }));
+}
 
 export async function listPosts(input: ListPostsInput) {
   const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
@@ -40,7 +55,7 @@ export async function listPosts(input: ListPostsInput) {
       .limit(limit)
       .offset(offset);
 
-    return { items, limit, offset };
+    return { items: await withCommentCounts(items), limit, offset };
   });
 }
 
@@ -59,25 +74,27 @@ export async function getPostById(id: string) {
 }
 
 export async function listPublishedByCategory(category: PostCategory, limit = 20) {
-  return cached(`posts:category:${category}:${limit}`, cacheTtl.list, () =>
-    db()
+  return cached(`posts:category:${category}:${limit}`, cacheTtl.list, async () => {
+    const items = await db()
       .select()
       .from(posts)
       .where(and(eq(posts.status, "published"), eq(posts.category, category)))
       .orderBy(desc(posts.publishedAt), desc(posts.createdAt))
-      .limit(Math.min(Math.max(limit, 1), 100)),
-  );
+      .limit(Math.min(Math.max(limit, 1), 100));
+    return withCommentCounts(items);
+  });
 }
 
 export async function getTrendingPosts(limit = 5) {
-  return cached(`posts:trending:${limit}`, cacheTtl.trending, () =>
-    db()
+  return cached(`posts:trending:${limit}`, cacheTtl.trending, async () => {
+    const items = await db()
       .select()
       .from(posts)
       .where(eq(posts.status, "published"))
       .orderBy(desc(posts.views), desc(posts.publishedAt))
-      .limit(Math.min(Math.max(limit, 1), 20)),
-  );
+      .limit(Math.min(Math.max(limit, 1), 20));
+    return withCommentCounts(items);
+  });
 }
 
 function slugify(input: string) {
@@ -268,12 +285,13 @@ export async function toggleLike(slug: string, action: "like" | "unlike", device
 export async function getRelatedPosts(slug: string, limit = 3) {
   return cached(`posts:related:${slug}:${limit}`, cacheTtl.list, async () => {
     const post = await getPostBySlug(slug);
-    return db()
+    const items = await db()
       .select()
       .from(posts)
       .where(and(eq(posts.status, "published"), eq(posts.category, post.category), sql`${posts.id} <> ${post.id}`))
       .orderBy(desc(posts.publishedAt))
       .limit(limit);
+    return withCommentCounts(items);
   });
 }
 
@@ -317,6 +335,6 @@ export async function getPostWithApprovedComments(slug: string) {
   const roots = buildCommentTree((rows as CommentRow[]).slice().reverse());
   // newest root comments first
   roots.sort((a,b) => +new Date(b.createdAt) - +new Date(a.createdAt));
-  return { ...post, comments: roots };
+  return { ...post, commentCount: rows.length, comments: roots };
   });
 }

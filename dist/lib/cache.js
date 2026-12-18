@@ -39,13 +39,15 @@ export function invalidatePosts() {
 }
 export function invalidateComments(postSlug) {
     deleteWithPrefix("comments:");
+    // List/trending/search cards carry commentCount, so they must refresh too.
+    deleteWithPrefix("posts:");
+    deleteWithPrefix("search:");
     if (postSlug) {
         store.del(`post:full:${postSlug}`);
         store.del(`post:raw:${postSlug}`);
     }
     else {
-        deleteWithPrefix("post:full:");
-        deleteWithPrefix("post:raw:");
+        deleteWithPrefix("post:");
     }
 }
 export function clearCache() {
