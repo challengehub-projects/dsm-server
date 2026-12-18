@@ -9,12 +9,21 @@ const envSchema = z.object({
   // Neon (use pooled connection string)
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
 
-  // Cloudflare R2
-  R2_ACCOUNT_ID: z.string().min(1, "R2_ACCOUNT_ID is required"),
-  R2_ACCESS_KEY_ID: z.string().min(1, "R2_ACCESS_KEY_ID is required"),
-  R2_SECRET_ACCESS_KEY: z.string().min(1, "R2_SECRET_ACCESS_KEY is required"),
-  R2_BUCKET_NAME: z.string().min(1, "R2_BUCKET_NAME is required"),
-  R2_PUBLIC_URL: z.string().min(1, "R2_PUBLIC_URL is required"),
+  // Cloudflare R2 (S3-compatible) - primary target
+  R2_ACCOUNT_ID: z.string().optional().default(""),
+  R2_ACCESS_KEY_ID: z.string().optional().default(""),
+  R2_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  R2_BUCKET_NAME: z.string().optional().default(""),
+  R2_PUBLIC_URL: z.string().optional().default(""),
+
+  // Cloudinary (alternative for now / no-card setup)
+  CLOUDINARY_CLOUD_NAME: z.string().optional().default(""),
+  CLOUDINARY_API_KEY: z.string().optional().default(""),
+  CLOUDINARY_API_SECRET: z.string().optional().default(""),
+  CLOUDINARY_FOLDER: z.string().optional().default("sensational-media"),
+
+  // Upload provider: "cloudinary" | "r2" (defaults to cloudinary when cloudinary is configured)
+  UPLOAD_PROVIDER: z.enum(["cloudinary", "r2"]).optional(),
 
   // Firebase (one of these required for push)
   FIREBASE_SERVICE_ACCOUNT_PATH: z.string().optional(),
