@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { posts, comments, postLikes, postViews } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
+import { broadcast } from "../realtime.js";
 /** Cards need the same comment number as the post page, so every list query
  * attaches a real approved-comment count instead of leaving comments empty. */
 async function withCommentCounts(items) {
@@ -121,6 +122,7 @@ export async function createPost(input) {
         })
             .returning();
         invalidatePosts();
+        broadcast({ type: "content" });
         return created;
     }
     catch (err) {
@@ -161,12 +163,14 @@ export async function updatePost(id, input) {
         .where(eq(posts.id, id))
         .returning();
     invalidatePosts();
+    broadcast({ type: "content" });
     return updated;
 }
 export async function deletePost(id) {
     const existing = await getPostById(id);
     await db().delete(posts).where(eq(posts.id, id));
     invalidatePosts();
+    broadcast({ type: "content" });
     return existing;
 }
 /** Atomic per-browser view. A repeat request never increments the counter. */
@@ -207,6 +211,7 @@ export async function incrementView(slug, deviceId) {
     });
     if (result.counted)
         invalidatePosts();
+    broadcast({ type: "post", slug, action: "views", value: result.views });
     return { id: result.id, views: result.views };
 }
 /** Atomic like/unlike. The unique (post, browser) row prevents double likes. */
@@ -259,8 +264,10 @@ export async function toggleLike(slug, action, deviceId) {
             .limit(1);
         return { id: updated.id, likes: updated.likes, liked, changed };
     });
-    if (result.changed)
+    if (result.changed) {
         invalidatePosts();
+        broadcast({ type: "post", slug, action: "likes", value: result.likes });
+    }
     return { id: result.id, likes: result.likes, liked: result.liked };
 }
 export async function getRelatedPosts(slug, limit = 3) {

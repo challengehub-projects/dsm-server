@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { categories } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
+import { broadcast } from "../realtime.js";
 
 export const DEFAULT_CATEGORIES = [
   { slug: "entertainment", label: "Entertainment", sortOrder: 1 },
@@ -60,6 +61,7 @@ export async function createCategory(input: { label: string; slug?: string }) {
   const rows = await db().select().from(categories);
   const sortOrder = rows.length;
   const [created] = await db().insert(categories).values({ slug, label, sortOrder }).returning();
+  broadcast({ type: "content" });
   return created;
 }
 
@@ -80,6 +82,7 @@ export async function updateCategory(id: string, input: { label?: string; sortOr
     })
     .where(eq(categories.id, id))
     .returning();
+  broadcast({ type: "content" });
   return updated;
 }
 

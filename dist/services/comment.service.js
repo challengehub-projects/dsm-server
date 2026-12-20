@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidateComments } from "../lib/cache.js";
+import { broadcast } from "../realtime.js";
 function generateGuestName() {
     return `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
 }
@@ -107,6 +108,7 @@ export async function createComment(input) {
         return row;
     });
     invalidateComments(input.postSlug);
+    broadcast({ type: "comments", slug: input.postSlug, action: "created", id: created.id });
     return created;
 }
 export async function moderateComment(id, status) {
@@ -118,6 +120,7 @@ export async function moderateComment(id, status) {
     if (!updated)
         throw new ApiError(404, "Comment not found");
     invalidateComments();
+    broadcast({ type: "content" });
     return updated;
 }
 export async function listPendingComments(limit = 50) {
@@ -141,6 +144,7 @@ export async function deleteComment(id) {
     if (!deleted)
         throw new ApiError(404, "Comment not found");
     invalidateComments();
+    broadcast({ type: "content" });
     return deleted;
 }
 export async function updateOwnComment(id, deviceId, input) {
@@ -191,6 +195,9 @@ export async function updateOwnComment(id, deviceId, input) {
         return { updated, slug: post?.slug };
     });
     invalidateComments(result.slug);
+    if (result.slug) {
+        broadcast({ type: "comments", slug: result.slug, action: "updated", id: result.updated.id });
+    }
     return { ...result.updated, mine: true, replies: [] };
 }
 export async function deleteOwnComment(id, deviceId) {
@@ -222,6 +229,9 @@ export async function deleteOwnComment(id, deviceId) {
         return { deleted, slug: post?.slug };
     });
     invalidateComments(result.slug);
+    if (result.slug) {
+        broadcast({ type: "comments", slug: result.slug, action: "deleted", id: result.deleted.id });
+    }
     return result.deleted;
 }
 //# sourceMappingURL=comment.service.js.map

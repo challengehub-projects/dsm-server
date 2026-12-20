@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { posts, comments, postLikes, postViews } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
+import { broadcast } from "../realtime.js";
 import type { NewPost } from "../db/schema.js";
 
 export type PostCategory = "entertainment" | "futo-gist" | "news" | "sports" | "academics" | "finance" | (string & {});
@@ -149,6 +150,7 @@ export async function createPost(input: CreatePostInput) {
       .returning();
 
     invalidatePosts();
+    broadcast({ type: "content" });
     return created;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -194,6 +196,7 @@ export async function updatePost(id: string, input: UpdatePostInput) {
     .returning();
 
   invalidatePosts();
+  broadcast({ type: "content" });
   return updated;
 }
 
@@ -201,6 +204,7 @@ export async function deletePost(id: string) {
   const existing = await getPostById(id);
   await db().delete(posts).where(eq(posts.id, id));
   invalidatePosts();
+  broadcast({ type: "content" });
   return existing;
 }
 
@@ -243,6 +247,7 @@ export async function incrementView(slug: string, deviceId?: string) {
   });
 
   if (result.counted) invalidatePosts();
+  broadcast({ type: "post", slug, action: "views", value: result.views });
   return { id: result.id, views: result.views };
 }
 
@@ -299,7 +304,10 @@ export async function toggleLike(slug: string, action: "like" | "unlike", device
     return { id: updated!.id, likes: updated!.likes, liked, changed };
   });
 
-  if (result.changed) invalidatePosts();
+  if (result.changed) {
+    invalidatePosts();
+    broadcast({ type: "post", slug, action: "likes", value: result.likes });
+  }
   return { id: result.id, likes: result.likes, liked: result.liked };
 }
 

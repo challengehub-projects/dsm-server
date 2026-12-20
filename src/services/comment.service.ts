@@ -3,6 +3,7 @@ import { db } from "../db/index.js";
 import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidateComments } from "../lib/cache.js";
+import { broadcast } from "../realtime.js";
 
 function generateGuestName(): string {
   return `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
@@ -141,6 +142,7 @@ export async function createComment(input: {
   });
 
   invalidateComments(input.postSlug);
+  broadcast({ type: "comments", slug: input.postSlug, action: "created", id: created.id });
   return created;
 }
 
@@ -152,6 +154,7 @@ export async function moderateComment(id: string, status: "approved" | "rejected
     .returning();
   if (!updated) throw new ApiError(404, "Comment not found");
   invalidateComments();
+  broadcast({ type: "content" });
   return updated;
 }
 
@@ -176,6 +179,7 @@ export async function deleteComment(id: string) {
   const [deleted] = await db().delete(comments).where(eq(comments.id, id)).returning({ id: comments.id });
   if (!deleted) throw new ApiError(404, "Comment not found");
   invalidateComments();
+  broadcast({ type: "content" });
   return deleted;
 }
 
@@ -231,6 +235,9 @@ export async function updateOwnComment(
   });
 
   invalidateComments(result.slug);
+  if (result.slug) {
+    broadcast({ type: "comments", slug: result.slug, action: "updated", id: result.updated.id });
+  }
   return { ...result.updated, mine: true, replies: [] };
 }
 
@@ -265,5 +272,8 @@ export async function deleteOwnComment(id: string, deviceId: string) {
   });
 
   invalidateComments(result.slug);
+  if (result.slug) {
+    broadcast({ type: "comments", slug: result.slug, action: "deleted", id: result.deleted.id });
+  }
   return result.deleted;
 }
