@@ -5,7 +5,7 @@ import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
 import type { NewPost } from "../db/schema.js";
 
-export type PostCategory = "entertainment" | "futo-gist" | "news" | "sports" | "academics" | "finance";
+export type PostCategory = "entertainment" | "futo-gist" | "news" | "sports" | "academics" | "finance" | (string & {});
 
 export type ListPostsInput = {
   category?: PostCategory;
@@ -39,7 +39,7 @@ export async function listPosts(input: ListPostsInput) {
     const where = [];
 
     if (input.status) where.push(eq(posts.status, input.status));
-    if (input.category) where.push(eq(posts.category, input.category));
+    if (input.category) where.push(eq(posts.category, input.category as any));
     if (input.q) {
       const q = `%${input.q.trim()}%`;
       where.push(or(ilike(posts.title, q), ilike(posts.excerpt, q))!);
@@ -78,7 +78,7 @@ export async function listPublishedByCategory(category: PostCategory, limit = 20
     const items = await db()
       .select()
       .from(posts)
-      .where(and(eq(posts.status, "published"), eq(posts.category, category)))
+      .where(and(eq(posts.status, "published"), eq(posts.category, category as any)))
       .orderBy(desc(posts.publishedAt), desc(posts.createdAt))
       .limit(Math.min(Math.max(limit, 1), 100));
     return withCommentCounts(items);
@@ -136,19 +136,27 @@ export async function createPost(input: CreatePostInput) {
     input.status === "published" ? (input.publishedAt ?? new Date()) : input.publishedAt ?? null;
   const readTimeMin = estimateReadTimeMin(input.body as string[] | undefined, input.readTimeMin ?? 2);
 
-  const [created] = await db()
-    .insert(posts)
-    .values({
-      ...input,
-      readTimeMin,
-      slug,
-      publishedAt,
-      updatedAt: new Date(),
-    })
-    .returning();
+  try {
+    const [created] = await db()
+      .insert(posts)
+      .values({
+        ...input,
+        readTimeMin,
+        slug,
+        publishedAt,
+        updatedAt: new Date(),
+      })
+      .returning();
 
-  invalidatePosts();
-  return created;
+    invalidatePosts();
+    return created;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("invalid input value for enum") && msg.includes("post_category")) {
+      throw new ApiError(400, "This category is not enabled in the database yet. Use an existing category, or run a DB migration to support custom category slugs.");
+    }
+    throw err;
+  }
 }
 
 export type UpdatePostInput = Partial<CreatePostInput>;

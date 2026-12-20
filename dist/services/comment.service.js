@@ -3,6 +3,9 @@ import { db } from "../db/index.js";
 import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidateComments } from "../lib/cache.js";
+function generateGuestName() {
+    return `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
+}
 function buildTree(rows) {
     const byId = new Map();
     for (const row of rows) {
@@ -63,7 +66,7 @@ export async function createComment(input) {
         throw new ApiError(400, "Comment is too short");
     if (body.length > 2000)
         throw new ApiError(400, "Comment is too long");
-    const authorName = (input.authorName || "").trim().slice(0, 80) || "Reader";
+    const authorName = (input.authorName || "").trim().slice(0, 80) || generateGuestName();
     // Validate the post/parent and insert in one transaction so a deleted or
     // locked post cannot accept a comment halfway through the request.
     const created = await db().transaction(async (tx) => {

@@ -9,6 +9,7 @@ import * as commentController from "../controllers/comment.controller.js";
 import * as subscriberController from "../controllers/subscriber.controller.js";
 import * as notificationController from "../controllers/notification.controller.js";
 import * as newsletterController from "../controllers/newsletter.controller.js";
+import * as categoryController from "../controllers/category.controller.js";
 
 export const adminRouter = Router();
 
@@ -37,6 +38,11 @@ adminRouter.get("/posts", requireAuth(["admin"]), postController.listPosts);
 adminRouter.post("/posts", requireAuth(["admin"]), postController.createPost);
 adminRouter.patch("/posts/:id", requireAuth(["admin"]), postController.updatePost);
 adminRouter.delete("/posts/:id", requireAuth(["admin"]), postController.deletePost);
+
+// Categories (admin) - create/edit only; no delete because posts are tied to categories
+adminRouter.get("/categories", requireAuth(["admin"]), categoryController.list);
+adminRouter.post("/categories", requireAuth(["admin"]), categoryController.create);
+adminRouter.patch("/categories/:id", requireAuth(["admin"]), categoryController.update);
 
 // Comments moderation
 adminRouter.get("/comments/pending", requireAuth(["admin", "moderator"]), commentController.listPending);

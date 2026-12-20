@@ -4,6 +4,10 @@ import { comments, posts } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidateComments } from "../lib/cache.js";
 
+function generateGuestName(): string {
+  return `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
 type CommentRow = {
   id: string;
   postId?: string;
@@ -96,7 +100,7 @@ export async function createComment(input: {
   if (body.length < 2) throw new ApiError(400, "Comment is too short");
   if (body.length > 2000) throw new ApiError(400, "Comment is too long");
 
-  const authorName = (input.authorName || "").trim().slice(0, 80) || "Reader";
+  const authorName = (input.authorName || "").trim().slice(0, 80) || generateGuestName();
 
   // Validate the post/parent and insert in one transaction so a deleted or
   // locked post cannot accept a comment halfway through the request.

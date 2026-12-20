@@ -109,18 +109,27 @@ export async function createPost(input) {
     const slug = await ensureUniqueSlug(input.slug || input.title);
     const publishedAt = input.status === "published" ? (input.publishedAt ?? new Date()) : input.publishedAt ?? null;
     const readTimeMin = estimateReadTimeMin(input.body, input.readTimeMin ?? 2);
-    const [created] = await db()
-        .insert(posts)
-        .values({
-        ...input,
-        readTimeMin,
-        slug,
-        publishedAt,
-        updatedAt: new Date(),
-    })
-        .returning();
-    invalidatePosts();
-    return created;
+    try {
+        const [created] = await db()
+            .insert(posts)
+            .values({
+            ...input,
+            readTimeMin,
+            slug,
+            publishedAt,
+            updatedAt: new Date(),
+        })
+            .returning();
+        invalidatePosts();
+        return created;
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("invalid input value for enum") && msg.includes("post_category")) {
+            throw new ApiError(400, "This category is not enabled in the database yet. Use an existing category, or run a DB migration to support custom category slugs.");
+        }
+        throw err;
+    }
 }
 export async function updatePost(id, input) {
     const existing = await getPostById(id);

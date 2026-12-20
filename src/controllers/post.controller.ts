@@ -2,7 +2,7 @@ import { z } from "zod";
 import { asyncHandler, ok } from "../lib/http.js";
 import * as postService from "../services/post.service.js";
 
-const categorySchema = z.enum(["entertainment", "futo-gist", "news", "sports", "academics", "finance"]);
+const categorySchema = z.string().min(1).max(60).regex(/^[a-z0-9-]+$/, "Invalid category slug");
 const statusSchema = z.enum(["draft", "published"]);
 const commentModeSchema = z.enum(["open", "locked", "off"]);
 
@@ -60,7 +60,7 @@ export const createPost = asyncHandler(async (req, res) => {
     })
     .parse(req.body);
 
-  const created = await postService.createPost(body);
+  const created = await postService.createPost(body as any);
   ok(res, created, 201);
 });
 
@@ -85,7 +85,7 @@ export const updatePost = asyncHandler(async (req, res) => {
     })
     .parse(req.body);
 
-  const updated = await postService.updatePost(id, body);
+  const updated = await postService.updatePost(id, body as any);
   ok(res, updated);
 });
 

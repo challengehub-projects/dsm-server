@@ -8,6 +8,14 @@ export const categoryEnum = pgEnum("post_category", [
     "academics",
     "finance",
 ]);
+export const categories = pgTable("categories", {
+    id: uuid("id").defaultRandom().primaryKey(),
+    slug: varchar("slug", { length: 60 }).notNull().unique(),
+    label: varchar("label", { length: 80 }).notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("categories_sort_idx").on(t.sortOrder)]);
 export const postStatusEnum = pgEnum("post_status", ["draft", "published"]);
 export const commentModeEnum = pgEnum("comment_mode", ["open", "locked", "off"]);
 export const commentStatusEnum = pgEnum("comment_status", [

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { asyncHandler, ok } from "../lib/http.js";
 import * as postService from "../services/post.service.js";
-const categorySchema = z.enum(["entertainment", "futo-gist", "news", "sports", "academics", "finance"]);
+const categorySchema = z.string().min(1).max(60).regex(/^[a-z0-9-]+$/, "Invalid category slug");
 const statusSchema = z.enum(["draft", "published"]);
 const commentModeSchema = z.enum(["open", "locked", "off"]);
 export const listPosts = asyncHandler(async (req, res) => {
