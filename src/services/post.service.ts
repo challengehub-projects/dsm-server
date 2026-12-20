@@ -108,6 +108,12 @@ function slugify(input: string) {
     .slice(0, 200);
 }
 
+function estimateReadTimeMin(body: string[] | undefined, fallback = 2) {
+  const words = (body ?? []).join(" ").trim().split(/\s+/).filter(Boolean).length;
+  if (!words) return fallback;
+  return Math.max(1, Math.ceil(words / 200));
+}
+
 async function ensureUniqueSlug(base: string, excludeId?: string) {
   const clean = slugify(base) || `post-${Date.now().toString(36)}`;
   let candidate = clean;
@@ -128,11 +134,13 @@ export async function createPost(input: CreatePostInput) {
   const slug = await ensureUniqueSlug(input.slug || input.title);
   const publishedAt =
     input.status === "published" ? (input.publishedAt ?? new Date()) : input.publishedAt ?? null;
+  const readTimeMin = estimateReadTimeMin(input.body as string[] | undefined, input.readTimeMin ?? 2);
 
   const [created] = await db()
     .insert(posts)
     .values({
       ...input,
+      readTimeMin,
       slug,
       publishedAt,
       updatedAt: new Date(),
@@ -161,10 +169,15 @@ export async function updatePost(id: string, input: UpdatePostInput) {
     await db().update(posts).set({ pinnedHero: false, updatedAt: new Date() }).where(eq(posts.pinnedHero, true));
   }
 
+  const readTimeMin = input.body
+    ? estimateReadTimeMin(input.body as string[] | undefined, existing.readTimeMin)
+    : input.readTimeMin;
+
   const [updated] = await db()
     .update(posts)
     .set({
       ...input,
+      ...(readTimeMin !== undefined ? { readTimeMin } : {}),
       slug,
       publishedAt,
       updatedAt: new Date(),

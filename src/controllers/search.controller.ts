@@ -11,12 +11,14 @@ export const searchPosts = asyncHandler(async (req, res) => {
     .object({ q: z.string().default(""), limit: z.coerce.number().optional() })
     .parse(req.query);
 
+  const query = q.trim();
   const capped = Math.min(Math.max(limit ?? 20, 1), 100);
-  const results = await cached(`search:q:${q}:${capped}`, cacheTtl.search, async () => {
+  const cacheKey = `search:q:${query.toLowerCase()}:${capped}`;
+  const results = await cached(cacheKey, cacheTtl.search, async () => {
     const corpus = await cached("search:corpus", cacheTtl.corpus, () =>
       db().select().from(posts).where(eq(posts.status, "published")),
     );
-    return fuzzySearchPosts(corpus, q, capped);
+    return fuzzySearchPosts(corpus, query, capped);
   });
-  ok(res, { items: results, total: results.length, threshold: 0.38 });
+  ok(res, { items: results, total: results.length, query });
 });
