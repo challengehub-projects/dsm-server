@@ -32,6 +32,7 @@ const envSchema = z.object({
 
   JWT_SECRET: z.string().min(16).default("change-me-to-a-long-random-secret"),
   WHATSAPP_CHANNEL_URL: z.string().default("https://chat.whatsapp.com/REPLACE"),
+  PUBLIC_SITE_URL: z.string().default("https://sensational-media-23om.vercel.app"),
 });
 
 export type Env = z.infer<typeof envSchema>;
