@@ -25,6 +25,7 @@ const envSchema = z.object({
     FIREBASE_PROJECT_ID: z.string().optional(),
     JWT_SECRET: z.string().min(16).default("change-me-to-a-long-random-secret"),
     WHATSAPP_CHANNEL_URL: z.string().default("https://chat.whatsapp.com/REPLACE"),
+    PUBLIC_SITE_URL: z.string().default("https://sensational-media-23om.vercel.app"),
 });
 function loadEnv() {
     const parsed = envSchema.safeParse(process.env);

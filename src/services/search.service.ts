@@ -49,7 +49,7 @@ function levenshtein(a: string, b: string) {
     }
     for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
   }
-  return prev[b.length];
+  return prev[b.length]
 }
 
 function similarity(a: string, b: string) {

@@ -13,5 +13,30 @@ services:
         value: "20"
       - key: CORS_ORIGIN
         value: http://localhost:3000,https://sensational-media-23om.vercel.app
+      - key: PUBLIC_SITE_URL
+        value: https://sensational-media-23om.vercel.app
+      - key: WHATSAPP_CHANNEL_URL
+        value: https://whatsapp.com/channel/0029VaBIAGoI1rcp3klZOb30
       - key: UPLOAD_PROVIDER
         value: cloudinary
+      - key: CLOUDINARY_FOLDER
+        value: sensational-media
+      - key: FIREBASE_PROJECT_ID
+        value: notification-system-3c5dc
+      # Secrets: set in Render dashboard (or paste server/.env via Import .env); never commit values here.
+      - key: DATABASE_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

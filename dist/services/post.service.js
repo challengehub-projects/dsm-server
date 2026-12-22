@@ -4,6 +4,9 @@ import { posts, comments, postLikes, postViews } from "../db/schema.js";
 import { ApiError } from "../lib/http.js";
 import { cached, cacheTtl, invalidatePosts } from "../lib/cache.js";
 import { broadcast } from "../realtime.js";
+import { envUnsafe } from "../config/env.js";
+import { isFirebaseConfigured } from "../lib/firebase.js";
+import { sendPushNotification } from "./notification.service.js";
 /** Cards need the same comment number as the post page, so every list query
  * attaches a real approved-comment count instead of leaving comments empty. */
 async function withCommentCounts(items) {
@@ -16,6 +19,38 @@ async function withCommentCounts(items) {
         .groupBy(comments.postId);
     const byPost = new Map(rows.map((row) => [row.postId, Number(row.total)]));
     return items.map((item) => ({ ...item, commentCount: byPost.get(item.id) ?? 0 }));
+}
+function siteUrl() {
+    const raw = (envUnsafe().PUBLIC_SITE_URL || "https://sensational-media-23om.vercel.app").trim();
+    return raw.replace(/\/$/, "");
+}
+function excerptFromBody(body, fallback = "Fresh gist just dropped. Tap to read the full story.") {
+    if (!Array.isArray(body))
+        return fallback;
+    const first = body.find((p) => typeof p === "string" && p.trim().length > 0);
+    if (!first)
+        return fallback;
+    const clean = first.replace(/\s+/g, " ").trim();
+    return clean.length > 140 ? `${clean.slice(0, 137).trimEnd()}...` : clean;
+}
+async function notifyPostPublished(post) {
+    if (!isFirebaseConfigured())
+        return;
+    const postTitle = post.title?.trim() || "New story on Sensational Media";
+    const teaser = (post.excerpt || "").trim() || excerptFromBody(post.body);
+    const body = `${teaser} Tap to read before everyone else.`;
+    try {
+        const result = await sendPushNotification({
+            title: `🔥 ${postTitle}`,
+            body: body.length > 180 ? `${body.slice(0, 177).trimEnd()}...` : body,
+            url: `${siteUrl()}/post/${post.slug}`,
+            postId: post.id,
+        });
+        console.log(`[push] sent for post ${post.slug}`, result);
+    }
+    catch (err) {
+        console.error("[push] failed to send post notification", err);
+    }
 }
 export async function listPosts(input) {
     const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
@@ -123,6 +158,9 @@ export async function createPost(input) {
             .returning();
         invalidatePosts();
         broadcast({ type: "content" });
+        if (created.status === "published") {
+            void notifyPostPublished(created);
+        }
         return created;
     }
     catch (err) {
@@ -164,6 +202,10 @@ export async function updatePost(id, input) {
         .returning();
     invalidatePosts();
     broadcast({ type: "content" });
+    const justPublished = existing.status !== "published" && updated.status === "published";
+    if (justPublished) {
+        void notifyPostPublished(updated);
+    }
     return updated;
 }
 export async function deletePost(id) {

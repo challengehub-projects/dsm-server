@@ -7,7 +7,6 @@ Express + TypeScript API for Sensational Media.
 - **Neon Postgres** (pooled connection via `pg` + Drizzle ORM)
 - **Cloudflare R2** (S3-compatible) for image uploads (presigned PUT)
 - **Firebase Admin** for push notifications (web + mobile tokens)
-- **Resend** for newsletter/broadcast emails (batched, respects 100/day free tier)
 
 ## Setup
 
@@ -26,7 +25,6 @@ Server runs on `http://localhost:4000` by default.
 - `DATABASE_URL`: use the **Neon pooled** connection string (host contains `-pooler`). SSL is required (handled in code).
 - R2: create a bucket, create an S3 API token (Access Key ID/Secret), and set a public base URL (`R2_PUBLIC_URL`) (custom domain or r2.dev).
 - Firebase: create a Firebase project, enable Cloud Messaging, generate a **service account** JSON and point `FIREBASE_SERVICE_ACCOUNT_PATH` to it (or paste JSON into `FIREBASE_SERVICE_ACCOUNT_JSON`).
-- Resend: free tier allows 100 emails/day. The broadcast endpoint caps recipients per run (default 100) and supports batching.
 
 ## Scripts
 
@@ -60,7 +58,6 @@ Admin (Bearer token from `/api/admin/login`):
 - `GET /api/admin/subscribers`
 - `POST /api/admin/notifications/send`
 - `GET /api/admin/notifications/logs`
-- `POST /api/admin/newsletter/broadcast` (Resend, batched, max 100/run default)
 - `POST /api/uploads/presign` (returns presigned R2 PUT URL)
 
 ## Notification behavior (product note)
