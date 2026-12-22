@@ -1,6 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { categories } from "../db/schema.js";
+import { cached, invalidateCategories } from "../lib/cache.js";
 import { ApiError } from "../lib/http.js";
 import { broadcast } from "../realtime.js";
 export const DEFAULT_CATEGORIES = [
@@ -20,18 +21,27 @@ function slugify(input) {
         .replace(/^-|-$/g, "")
         .slice(0, 60);
 }
+// Seed defaults once per instance, not on every request.
+let seedPromise = null;
 export async function ensureDefaultCategories() {
-    // Create table rows for existing categories (safe to re-run).
-    for (const cat of DEFAULT_CATEGORIES) {
-        await db()
-            .insert(categories)
-            .values(cat)
-            .onConflictDoNothing({ target: categories.slug });
+    if (!seedPromise) {
+        seedPromise = (async () => {
+            for (const cat of DEFAULT_CATEGORIES) {
+                await db()
+                    .insert(categories)
+                    .values(cat)
+                    .onConflictDoNothing({ target: categories.slug });
+            }
+        })().catch((err) => {
+            seedPromise = null; // allow retry after a transient DB failure
+            throw err;
+        });
     }
+    return seedPromise;
 }
 export async function listCategories() {
     await ensureDefaultCategories();
-    return db().select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.label));
+    return cached("categories:list", 60, () => db().select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.label)));
 }
 export async function createCategory(input) {
     await ensureDefaultCategories();
@@ -57,6 +67,7 @@ export async function createCategory(input) {
     const rows = await db().select().from(categories);
     const sortOrder = rows.length;
     const [created] = await db().insert(categories).values({ slug, label, sortOrder }).returning();
+    invalidateCategories();
     broadcast({ type: "content" });
     return created;
 }
@@ -77,12 +88,12 @@ export async function updateCategory(id, input) {
     })
         .where(eq(categories.id, id))
         .returning();
+    invalidateCategories();
     broadcast({ type: "content" });
     return updated;
 }
 export async function getCategoryBySlug(slug) {
-    await ensureDefaultCategories();
-    const [row] = await db().select().from(categories).where(eq(categories.slug, slug)).limit(1);
-    return row ?? null;
+    const all = await listCategories();
+    return all.find((c) => c.slug === slug) ?? null;
 }
 //# sourceMappingURL=category.service.js.map

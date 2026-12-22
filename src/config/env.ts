@@ -8,6 +8,7 @@ const envSchema = z.object({
 
   // Neon (use pooled connection string)
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(20),
 
   // Cloudflare R2 (S3-compatible) - primary target
   R2_ACCOUNT_ID: z.string().optional().default(""),

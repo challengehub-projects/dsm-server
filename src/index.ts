@@ -64,6 +64,12 @@ app.use(errorHandler);
 const server = createServer(app);
 attachRealtime(server);
 
+// Keep idle connections warm through the load balancer to avoid constant TLS
+// handshakes under heavy traffic; requestTimeout prevents hung sockets.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 30_000;
+
 server.listen(port, () => {
   console.log(`Sensational Media API listening on http://localhost:${port}`);
   console.log(`Realtime socket available at /api/realtime`);

@@ -21,12 +21,26 @@ export const cacheTtl = {
   corpus: 120,
 } as const;
 
+// Single-flight: concurrent requests for the same cold key share one DB load.
+const inflight = new Map<string, Promise<unknown>>();
+
 export async function cached<T>(key: string, ttl: number, loader: () => Promise<T>): Promise<T> {
   const hit = store.get<T>(key);
   if (hit !== undefined) return hit;
-  const value = await loader();
-  store.set(key, value, ttl);
-  return value;
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+
+  const promise = Promise.resolve()
+    .then(loader)
+    .then((value) => {
+      store.set(key, value, ttl);
+      return value;
+    })
+    .finally(() => {
+      inflight.delete(key);
+    });
+  inflight.set(key, promise);
+  return promise;
 }
 
 function deleteWithPrefix(prefix: string) {
@@ -52,6 +66,10 @@ export function invalidateComments(postSlug?: string) {
   } else {
     deleteWithPrefix("post:");
   }
+}
+
+export function invalidateCategories() {
+  deleteWithPrefix("categories:");
 }
 
 export function clearCache() {

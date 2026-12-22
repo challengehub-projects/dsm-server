@@ -23,6 +23,8 @@ services:
         value: sensational-media
       - key: FIREBASE_PROJECT_ID
         value: notification-system-3c5dc
+      - key: DB_POOL_MAX
+        value: "20"
       # Secrets: set in Render dashboard (or paste server/.env via Import .env); never commit values here.
       - key: DATABASE_URL
         sync: false
